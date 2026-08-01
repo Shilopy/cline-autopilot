@@ -75,12 +75,14 @@ BASE_MD_TEMPLATE = """# Базовые правила проекта
 - Никогда не удаляй файлы без подтверждения пользователя
 - Никогда не запускай `rm -rf`, `DROP TABLE` без явного подтверждения
 - Никогда не предполагай содержимое файла — всегда читай его через read_file
+- Никогда не выполняй `git push` в удалённый репозиторий (GitHub) без явного разрешения пользователя. Git здесь — только локальный, для отката версий (`git log`, `git checkout`)
 
 ## Рабочий протокол
 1. Перед любым изменением — прочитай файл целиком
 2. Перед запуском команды — объясни, что она делает
 3. После изменения — запусти линтер/тесты
 4. После задачи — обнови PROJECT_STATE.md
+
 
 ## Формат ответа
 - Сначала — план (2-5 пунктов), потом код
@@ -150,10 +152,69 @@ META_MD_CONTENT = """# Мета-инструкции: самопроверка �
 """
 
 
+def _template_dir() -> Path:
+    """Возвращает путь к каталогу template/ (рядом с _autopilot/)."""
+    return Path(__file__).resolve().parent.parent / "template"
+
+
+def _stack_content(stack: dict[str, Any]) -> str:
+    """Возвращает содержимое стека без заголовка '## Стек'.
+
+    Используется для замены {{STACK}} в template, где заголовок уже присутствует.
+    """
+    full = format_stack_for_base_md(stack)
+    lines = full.splitlines()
+    # Убираем первую строку '## Стек'
+    body = lines[1:] if lines and lines[0].strip() == "## Стек" else lines
+    return "\n".join(body).strip()
+
+
+def _render_placeholders(content: str, project_dir: Path, stack: dict[str, Any]) -> str:
+    """Заменяет плейсхолдеры {{PROJECT_NAME}} и {{STACK}} в содержимом."""
+    return (
+        content.replace("{{PROJECT_NAME}}", project_dir.name)
+        .replace("{{STACK}}", _stack_content(stack))
+    )
+
+
+
+def _copy_template(project_dir: Path, stack: dict[str, Any]) -> bool:
+    """Копирует структуру из template/ в проект, заменяя плейсхолдеры.
+
+    Копирует .clinerules/ и README.md.tpl -> README.md. Возвращает True,
+    если template найден и скопирован.
+    """
+    tpl = _template_dir()
+    if not (tpl / ".clinerules").exists():
+        return False
+
+    # Копируем .clinerules/
+    src_rules = tpl / ".clinerules"
+    dst_rules = project_dir / ".clinerules"
+    for md_file in src_rules.rglob("*.md"):
+        rel = md_file.relative_to(src_rules)
+        target = dst_rules / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        content = md_file.read_text(encoding="utf-8")
+        target.write_text(_render_placeholders(content, project_dir, stack), encoding="utf-8")
+
+    # README.md.tpl -> README.md
+    readme_tpl = tpl / "README.md.tpl"
+    if readme_tpl.exists():
+        content = readme_tpl.read_text(encoding="utf-8")
+        (project_dir / "README.md").write_text(
+            _render_placeholders(content, project_dir, stack), encoding="utf-8"
+        )
+
+    print(f"  Скопирована структура из template/ ({len(list(src_rules.rglob('*.md')))} файлов)")
+    return True
+
+
 def create_clinerules_structure(project_dir: Path, stack: dict[str, Any]) -> None:
     """Создаёт базовую структуру .clinerules."""
     clinerules_dir = project_dir / ".clinerules"
     clinerules_dir.mkdir(exist_ok=True)
+
 
     # Создаём подпапки
     (clinerules_dir / "core").mkdir(exist_ok=True)
@@ -224,6 +285,40 @@ def init_git(project_dir: Path) -> bool:
         return False
 
 
+def reset_git_remote(project_dir: Path) -> bool:
+    """Удаляет remote 'origin', гарантируя локальность репозитория.
+
+    При копировании проекта вместе с .git/ новый проект может унаследовать
+    remote от исходного репозитория (например, GitHub). Это опасно: Cline
+    может выполнить git push и отправить код в чужой/исходный репозиторий.
+
+    Функция всегда удаляет remote 'origin', чтобы git в новом проекте был
+    строго локальным (только для отката версий). Возвращает True, если
+    remote был удалён, False — если remote не было или произошла ошибка.
+    """
+    try:
+        r = subprocess.run(
+            ["git", "remote", "get-url", "origin"],
+            cwd=str(project_dir),
+            capture_output=True, text=True, timeout=30
+        )
+        if r.returncode != 0:
+            # Remote 'origin' отсутствует — локальный репозиторий, всё в порядке
+            return False
+
+        subprocess.run(
+            ["git", "remote", "remove", "origin"],
+            cwd=str(project_dir),
+            capture_output=True, text=True, timeout=30
+        )
+        print("  Remote 'origin' удалён (репозиторий строго локальный)")
+        return True
+    except Exception as e:
+        print(f"  [WARN] Не удалось удалить remote 'origin': {e}")
+        return False
+
+
+
 def create_gitignore(project_dir: Path) -> bool:
     """Создаёт .gitignore, если его нет."""
     gitignore_path = project_dir / ".gitignore"
@@ -289,9 +384,11 @@ def init_project(project_dir: Path, auto: bool = False) -> dict[str, Any]:
         "stack_detected": False,
         "clinerules_created": False,
         "git_initialized": False,
+        "git_remote_reset": False,
         "gitignore_created": False,
         "first_commit": False,
     }
+
 
     # Шаг 1: Определяем стек
     print("\n  Определение стека проекта...")
@@ -307,14 +404,22 @@ def init_project(project_dir: Path, auto: bool = False) -> dict[str, Any]:
     clinerules_dir = project_dir / ".clinerules"
     if not clinerules_dir.exists():
         print("\n  Создание .clinerules...")
-        create_clinerules_structure(project_dir, stack)
+        # Приоритет: копирование из template/ (источник истины), иначе встроенные шаблоны
+        if not _copy_template(project_dir, stack):
+            create_clinerules_structure(project_dir, stack)
         report["clinerules_created"] = True
     else:
         print(f"\n  .clinerules уже существует ({len(list(clinerules_dir.rglob('*.md')))} файлов)")
 
+
     # Шаг 3: Инициализируем Git
     print("\n  Инициализация Git...")
     report["git_initialized"] = init_git(project_dir)
+
+    # Шаг 3.1: Гарантия локальности — удаляем remote 'origin'
+    # (защита от копирования проекта вместе с .git/, когда новый проект
+    #  наследует remote от исходного репозитория и Cline может запушить)
+    report["git_remote_reset"] = reset_git_remote(project_dir)
 
     # Шаг 4: Создаём .gitignore
     print("\n  Создание .gitignore...")
@@ -323,6 +428,7 @@ def init_project(project_dir: Path, auto: bool = False) -> dict[str, Any]:
     # Шаг 5: Первый коммит
     print("\n  Первый коммит...")
     report["first_commit"] = first_commit(project_dir)
+
 
     return report
 

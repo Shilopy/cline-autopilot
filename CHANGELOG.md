@@ -1,6 +1,17 @@
 # CHANGELOG
 
+## 2.1.0 — 2026-08-02
+
+### Изменения
+- `template/` стал единственным источником истины для базовых правил.
+- `init_project.py` копирует `.clinerules/` из `template/` и заменяет плейсхолдеры `{{PROJECT_NAME}}` и `{{STACK}}`.
+- Добавлен `template/README.md.tpl` — шаблон README с плейсхолдерами.
+- Полный цикл расширен до 8 шагов: добавлена генерация `NAPOMINALKA.md` (шпаргалка «Как работать с проектом»).
+- `template/.clinerules/` дополнен: `core/autopilot.md`, `workflows/` (create-pr, git-commit), полные `modes/` и `templates/`.
+- `GUIDE.md` обновлён под 8-шаговый цикл и template-инициализацию.
+
 ## 2.0.0 — 2026-08-02
+
 
 ### Изменения
 - Рефакторинг: вся логика собрана в пакет `_autopilot/core/` (импорты вместо подпроцессов).

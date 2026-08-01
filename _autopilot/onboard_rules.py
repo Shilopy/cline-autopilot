@@ -11,6 +11,7 @@
 Использование: python _autopilot/onboard_rules.py --rules RULES.json [--project-dir PATH]
 """
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -18,11 +19,73 @@ from pathlib import Path
 from typing import Any
 
 
+
 def ensure_discovered_dir(project_dir: Path) -> Path:
     """Создаёт .clinerules/discovered/ если не существует."""
     discovered = project_dir / ".clinerules" / "discovered"
     discovered.mkdir(parents=True, exist_ok=True)
     return discovered
+
+
+def _strip_frontmatter(content: str) -> str:
+    """Убирает YAML-frontmatter (--- ... ---) из начала SKILL.md."""
+    lines = content.splitlines()
+    if lines and lines[0].strip() == "---":
+        for i in range(1, len(lines)):
+            if lines[i].strip() == "---":
+                return "\n".join(lines[i + 1:]).strip()
+    return content
+
+
+def _extract_skill_name(content: str) -> str:
+    """Извлекает имя скила из frontmatter (name:) или первого заголовка."""
+    lines = content.splitlines()
+    if lines and lines[0].strip() == "---":
+        for line in lines[1:]:
+            if line.strip() == "---":
+                break
+            m = re.match(r"name\s*:\s*[\"']?([^\"']+)[\"']?", line.strip())
+            if m:
+                return m.group(1).strip()
+    # Fallback: первый H1/H2 заголовок
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("# "):
+            return stripped.lstrip("# ").strip()
+    return "skill"
+
+
+def adapt_skill(content: str) -> str:
+    """Адаптирует Claude Code SKILL.md в компактное правило формата .clinerules.
+
+    Убирает frontmatter, оставляет суть (описание, шаги, примеры).
+    Не добавляет TODO/заглушки — только реальный контент.
+    """
+    body = _strip_frontmatter(content)
+    name = _extract_skill_name(content)
+
+    # Собираем компактное правило
+    sections = []
+    sections.append(f"# {name}\n")
+    sections.append("## Что\n")
+    sections.append("Адаптированный Claude Code skill (источник идей для правил).\n")
+
+    # Извлекаем описание из frontmatter, если есть
+    lines = content.splitlines()
+    if lines and lines[0].strip() == "---":
+        for line in lines[1:]:
+            if line.strip() == "---":
+                break
+            m = re.match(r"description\s*:\s*(.+)", line.strip())
+            if m:
+                sections.append(f"**Назначение:** {m.group(1).strip()}\n")
+
+    # Добавляем тело скила (без frontmatter)
+    if body:
+        sections.append("## Инструкции\n")
+        sections.append(body)
+
+    return "\n".join(sections)
 
 
 def normalize_format(content: str) -> str:
@@ -87,31 +150,60 @@ def normalize_format(content: str) -> str:
     return "\n".join(lines)
 
 
+
+def _unique_filename(name: str, repo: str, used: set[str]) -> str:
+    """Генерирует уникальное имя файла, избегая коллизий между репозиториями.
+
+    Если имя уже занято другим репозиторием — добавляет суффикс из имени репо.
+    """
+    safe_name = re.sub(r"[^\w\-]+", "_", name).strip("_") or "rule"
+    safe_repo = re.sub(r"[^\w\-]+", "_", repo.split("/")[-1]).strip("_") or "repo"
+
+    candidate = f"{safe_name}.md"
+    if candidate not in used:
+        used.add(candidate)
+        return candidate
+
+    # Коллизия: добавляем суффикс репозитория
+    candidate = f"{safe_name}__{safe_repo}.md"
+    counter = 2
+    while candidate in used:
+        candidate = f"{safe_name}__{safe_repo}_{counter}.md"
+        counter += 1
+    used.add(candidate)
+    return candidate
+
+
 def onboard_rules(rules: list[dict[str, Any]], project_dir: Path) -> dict[str, Any]:
-    """Интегрирует правила в проект."""
+    """Интегрирует правила в проект.
+
+    - Правила (kind='rule') нормализуются под Compact/Full формат.
+    - Скилы (kind='skill') адаптируются из Claude Code SKILL.md в компактное правило.
+    - Имена файлов уникальны (коллизии между репозиториями разрешаются суффиксом).
+    """
     discovered_dir = ensure_discovered_dir(project_dir)
     report = {"added": [], "skipped": [], "errors": []}
+    used_filenames: set[str] = set()
 
     for rule in rules:
         name = rule.get("name", "unknown")
         content = rule.get("content", "")
         source = rule.get("repo", "unknown")
+        kind = rule.get("kind", "rule")
 
         if not content:
             report["skipped"].append({"name": name, "reason": "empty content"})
             continue
 
-        # Нормализуем формат
-        normalized = normalize_format(content)
+        # Скилы адаптируем, правила нормализуем
+        if kind == "skill":
+            normalized = adapt_skill(content)
+        else:
+            normalized = normalize_format(content)
 
-        # Сохраняем файл
-        filename = f"{name}.md"
+        # Уникальное имя файла
+        filename = _unique_filename(name, source, used_filenames)
         filepath = discovered_dir / filename
-
-        # Проверяем, не существует ли уже
-        if filepath.exists():
-            report["skipped"].append({"name": name, "reason": "already exists"})
-            continue
 
         # Добавляем заголовок с источником
         header = f"> Источник: {source}\n\n"
@@ -121,9 +213,11 @@ def onboard_rules(rules: list[dict[str, Any]], project_dir: Path) -> dict[str, A
             "name": name,
             "path": str(filepath.relative_to(project_dir)),
             "source": source,
+            "kind": kind,
         })
 
     return report
+
 
 
 def run_index_and_validate(project_dir: Path) -> dict[str, Any]:

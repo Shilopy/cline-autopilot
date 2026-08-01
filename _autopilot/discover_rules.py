@@ -10,6 +10,7 @@
 Использование: python _autopilot/discover_rules.py [--project-dir PATH]
 """
 import json
+import os
 import re
 import sys
 import urllib.request
@@ -20,6 +21,9 @@ from typing import Any
 # Константы
 GITHUB_API = "https://api.github.com"
 CLINERULES_REPO = "cline/clinerules"  # Основной репозиторий правил
+# Дополнительные источники правил/скилов
+CLAUDE_SKILLS_REPO = "anthropics/skills"  # Официальные скилы Anthropic
+CLAUDE_CODE_REPO = "anthropics/claude-code"  # Лучшие практики Anthropic
 SEARCH_QUERIES = [
     "clinerules {lang}",
     "cline rules {lang}",
@@ -38,6 +42,38 @@ DANGEROUS_PATTERNS = [
     r"shutil\.rmtree\s*\(",
 ]
 ALLOWED_DOMAINS = ["github.com", "raw.githubusercontent.com"]
+# Имена файлов, которые считаются правилами/скилами
+RULE_FILENAMES = {"SKILL.md", "AGENTS.md", "CLAUDE.md"}
+# Папки, которые пропускаем при рекурсивном обходе
+SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", "__pycache__", ".github", "docs"}
+
+
+def _github_token() -> str:
+    """Читает GITHUB_TOKEN из .env проекта или переменной окружения."""
+    token = os.environ.get("GITHUB_TOKEN", "")
+    if token:
+        return token
+    # Пробуем прочитать .env в текущем каталоге
+    env_path = Path(".env")
+    if env_path.exists():
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line.startswith("GITHUB_TOKEN="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return ""
+
+
+def _auth_headers() -> dict[str, str]:
+    """Возвращает заголовки с токеном, если он задан."""
+    headers = {
+        "Accept": "application/vnd.github.v3+json",
+        "User-Agent": "autopilot-discover/1.0",
+    }
+    token = _github_token()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
 
 
 def read_stack(project_dir: Path) -> dict[str, str]:
@@ -75,10 +111,7 @@ def read_stack(project_dir: Path) -> dict[str, str]:
 def search_github(query: str) -> list[dict[str, str]]:
     """Поиск на GitHub через REST API (без токена — с ограничением)."""
     url = f"{GITHUB_API}/search/code?q={urllib.parse.quote(query)}+extension:md&per_page=10"
-    req = urllib.request.Request(url)
-    req.add_header("Accept", "application/vnd.github.v3+json")
-    # User-Agent обязателен для GitHub API
-    req.add_header("User-Agent", "autopilot-discover/1.0")
+    req = urllib.request.Request(url, headers=_auth_headers())
 
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
@@ -102,7 +135,9 @@ def search_github(query: str) -> list[dict[str, str]]:
             "repo": item["repository"]["full_name"],
             "description": item["repository"].get("description", "") or "",
             "download_url": item.get("html_url", "").replace("github.com", "raw.githubusercontent.com").replace("/blob/", "/"),
+            "kind": _classify_kind(path),
         })
+
 
     return results
 
@@ -119,52 +154,83 @@ def check_safety(content: str) -> tuple[bool, list[str]]:
 def fetch_file_content(url: str) -> str | None:
     """Скачивает содержимое файла по URL."""
     try:
-        req = urllib.request.Request(url)
-        req.add_header("User-Agent", "autopilot-discover/1.0")
+        req = urllib.request.Request(url, headers=_auth_headers())
         with urllib.request.urlopen(req, timeout=10) as resp:
             return resp.read().decode("utf-8")
     except Exception:
         return None
 
 
+def _is_rule_file(path: str) -> bool:
+    """Определяет, является ли файл правилом/скилом по имени."""
+    name = Path(path).name
+    if name in RULE_FILENAMES:
+        return True
+    # .clinerules файлы и .md в папках clinerules/rules/skills
+    lower = path.lower()
+    if ".clinerules" in lower or "clinerules" in lower:
+        return name.endswith(".md")
+    # Пропускаем справочные/примерные материалы, не являющиеся правилами
+    if name == "README.md" and any(seg in lower for seg in ("/references/", "/examples/", "/scripts/")):
+        return False
+    if name.endswith(".md") and any(seg in lower for seg in ("/rules/", "/skills/", "/clinerules/")):
+        return True
+    return False
+
+
+def _classify_kind(path: str) -> str:
+    """Классифицирует файл: 'skill' (SKILL.md) или 'rule' (остальное)."""
+    if Path(path).name == "SKILL.md":
+        return "skill"
+    return "rule"
+
+
+
+
 def fetch_repo_contents(repo_full_name: str) -> list[dict[str, Any]]:
-    """Скачивает все .md файлы из корня любого репозитория через GitHub Contents API."""
+    """Рекурсивно скачивает правила/скилы из репозитория через Git Trees API."""
     results = []
-    url = f"{GITHUB_API}/repos/{repo_full_name}/contents/"
-    req = urllib.request.Request(url)
-    req.add_header("Accept", "application/vnd.github.v3+json")
-    req.add_header("User-Agent", "autopilot-discover/1.0")
+    # Получаем дерево репозитория (рекурсивно)
+    url = f"{GITHUB_API}/repos/{repo_full_name}/git/trees/HEAD?recursive=1"
+    req = urllib.request.Request(url, headers=_auth_headers())
 
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            items = json.loads(resp.read().decode())
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode())
     except Exception as e:
         print(f"  [WARN] Не удалось загрузить {repo_full_name}: {e}", file=sys.stderr)
         return results
 
-    for item in items:
-        if item["type"] != "file" or not item["name"].endswith(".md"):
+    tree = data.get("tree", [])
+    for entry in tree:
+        if entry.get("type") != "blob":
             continue
-        if item["name"] in ("README.md",):
+        path = entry.get("path", "")
+        # Пропускаем папки из SKIP_DIRS
+        if any(f"/{d}/" in f"/{path}" or path.startswith(d + "/") for d in SKIP_DIRS):
+            continue
+        if not _is_rule_file(path):
             continue
 
-        download_url = item["download_url"]
+        download_url = f"https://raw.githubusercontent.com/{repo_full_name}/HEAD/{path}"
         content = fetch_file_content(download_url)
         if content is None:
             continue
 
         safe, dangers = check_safety(content)
         results.append({
-            "source": item["html_url"],
-            "name": item["name"].replace(".md", ""),
-            "path": item["name"],
+            "source": f"https://github.com/{repo_full_name}/blob/HEAD/{path}",
+            "name": Path(path).stem,
+            "path": path,
             "repo": repo_full_name,
-            "description": f"Правило из {repo_full_name}: {item['name']}",
+            "description": f"Правило из {repo_full_name}: {path}",
             "download_url": download_url,
             "safe": safe,
             "dangers": dangers,
             "content": content,
+            "kind": _classify_kind(path),
         })
+
 
     if results:
         print(f"  Загружено {len(results)} правил из {repo_full_name}")
@@ -176,9 +242,7 @@ def search_repos_by_topic() -> list[str]:
     repos = []
     # Поиск по топику
     url = f"{GITHUB_API}/search/repositories?q=topic:clinerules&per_page=20&sort=stars"
-    req = urllib.request.Request(url)
-    req.add_header("Accept", "application/vnd.github.v3+json")
-    req.add_header("User-Agent", "autopilot-discover/1.0")
+    req = urllib.request.Request(url, headers=_auth_headers())
 
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
@@ -194,9 +258,7 @@ def search_repos_by_topic() -> list[str]:
 
     # Поиск по описанию (дополнительно)
     url2 = f"{GITHUB_API}/search/repositories?q=clinerules+in:description&per_page=10&sort=stars"
-    req2 = urllib.request.Request(url2)
-    req2.add_header("Accept", "application/vnd.github.v3+json")
-    req2.add_header("User-Agent", "autopilot-discover/1.0")
+    req2 = urllib.request.Request(url2, headers=_auth_headers())
 
     try:
         with urllib.request.urlopen(req2, timeout=15) as resp2:
@@ -211,6 +273,7 @@ def search_repos_by_topic() -> list[str]:
             repos.append(full_name)
 
     return repos
+
 
 
 def discover(project_dir: Path) -> list[dict[str, Any]]:
@@ -230,6 +293,17 @@ def discover(project_dir: Path) -> list[dict[str, Any]]:
             continue
         seen.add(key)
         all_results.append(r)
+
+    # Шаг 1.5: Официальные скилы и практики Anthropic (Claude)
+    for repo_name in (CLAUDE_SKILLS_REPO, CLAUDE_CODE_REPO):
+        print(f"\nПоиск в {repo_name}...")
+        repo_rules = fetch_repo_contents(repo_name)
+        for r in repo_rules:
+            key = r["download_url"]
+            if key in seen:
+                continue
+            seen.add(key)
+            all_results.append(r)
 
     # Шаг 2: Ищем другие репозитории с clinerules-правилами
     print("\nПоиск репозиториев с clinerules...")
