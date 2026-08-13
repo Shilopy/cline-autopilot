@@ -7,22 +7,29 @@ Visual assets for the project.
 | File | Purpose |
 |---|---|
 | `logo.svg` | Project logo (dark, gradient). Used in README and repo social preview. |
-| `demo.gif` | Terminal demo GIF shown in README. Not committed yet — generate it (see below). |
+| `demo.gif` | Terminal demo GIF shown in the README (`![Demo](assets/demo.gif)`). |
+| `gen_demo.ps1` | Portable generator (PowerShell + System.Drawing + ffmpeg) — regenerates `demo.gif`. |
 | `demo.tape` | [VHS](https://github.com/charmbracelet/vhs) script (illustrative recording). |
 | `terminalizer-config.yml` | [Terminalizer](https://github.com/terminalizer/terminalizer) config (real recording). |
 
-## How to generate the demo GIF
+## Regenerating the demo GIF
 
-### Option 1 — VHS (recommended, scripted)
+### Option 1 — `gen_demo.ps1` (portable, recommended)
+
+Requires ffmpeg in PATH (https://ffmpeg.org):
+
+```powershell
+cd assets
+powershell -ExecutionPolicy Bypass -File gen_demo.ps1
+```
+
+### Option 2 — VHS (scripted)
 
 Install VHS on Windows:
 
 ```powershell
-# via WinGet (if available)
 winget install charmbracelet.vhs
-
-# or download the binary from:
-#   https://github.com/charmbracelet/vhs/releases/latest
+# or download the binary from https://github.com/charmbracelet/vhs/releases/latest
 ```
 
 Then, from the `assets` directory:
@@ -33,7 +40,7 @@ vhs demo.tape
 
 `demo.tape` types a realistic output — it works on any machine without a real project.
 
-### Option 2 — Terminalizer (real recording, Windows-friendly via npm)
+### Option 3 — Terminalizer (real recording)
 
 ```powershell
 npm install -g terminalizer
@@ -53,15 +60,5 @@ The recording is real — the engine actually runs. Tune `terminalizer-config.ym
 
 - [ScreenToGif](https://github.com/NickeManarin/ScreenToGif) — Windows GUI recorder.
 - [asciinema](https://asciinema.org) — terminal session recorder (web player, no GIF).
-
-## After you have `demo.gif`
-
-Put it into README by replacing the "Demo" section:
-
-```md
-## Demo
-
-![Demo](assets/demo.gif)
-```
 
 Keep the GIF small (< 2 MB) so the README stays fast.

@@ -14,24 +14,9 @@
 
 ## Demo
 
-```console
-$ python _autopilot/start.py --auto
+![Demo](assets/demo.gif)
 
-[1/8] Initialization
-      Stack detected: Python + Streamlit, PostgreSQL
-      .clinerules/ created
-[2/8] Scanning project...
-[3/8] Discovery — found 3 relevant rules from GitHub
-[4/8] Onboarding — 2 safe rules installed
-[5/8] RULES_INDEX.md generated
-[6/8] Validation: OK
-[7/8] Evaluation: 2 rules in use, 1 outdated
-[8/8] NAPOMINALKA.md written
-
-Done. Cline is now following the rules.
-```
-
-> The output above is illustrative. CLI messages are currently localized in Russian; English localization is on the [roadmap](#roadmap).
+> Illustrative recording. CLI messages are currently localized in Russian; English localization is on the [roadmap](#roadmap).
 
 ## Features
 
