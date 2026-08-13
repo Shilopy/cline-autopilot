@@ -1,0 +1,56 @@
+# Terminalizer configuration for the Cline AutoPilot demo.
+# Docs: https://github.com/terminalizer/terminalizer
+#
+# Usage:
+#   1. npm install -g terminalizer
+#   2. cd assets
+#   3. terminalizer record demo --config terminalizer-config.yml
+#      -> run the commands you want to record, then type "exit"
+#   4. terminalizer render demo --config terminalizer-config.yml
+#   5. copy demo.gif next to the README, or replace the Demo section
+
+command: null
+cwd: null
+cols: 100
+rows: 30
+repeat: false
+quality: 100
+frameDelay: 60
+maxIdleTime: 2000
+frameBox:
+  type: solid
+  title: Cline AutoPilot
+  style:
+    border: 38bdf8
+    header:
+      background: 0f172a
+      foreground: e2e8f0
+watermark:
+  imagePath: null
+  style:
+    position: bottom-right
+    width: 100
+    opacity: 0.8
+cursorStyle: block
+fontFamily: "Cascadia Mono, monospace"
+fontSize: 14
+theme:
+  background: 0f172a
+  foreground: e2e8f0
+  cursor: 38bdf8
+  black: 1e293b
+  red: f87171
+  green: 4ade80
+  yellow: fbbf24
+  blue: 60a5fa
+  magenta: c084fc
+  cyan: 22d3ee
+  white: e2e8f0
+  brightBlack: 475569
+  brightRed: fca5a5
+  brightGreen: 86efac
+  brightYellow: fcd34d
+  brightBlue: 93c5fd
+  brightMagenta: d8b4fe
+  brightCyan: 67e8f9
+  brightWhite: f8fafc
