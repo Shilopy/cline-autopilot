@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## 2.2.0 — 2026-08-12
+
+### Изменения
+- Подготовка к публикации на GitHub.
+- `README.md` (EN) и `README.ru.md` (RU): hero-блок, бейджи, Mermaid-диаграмма 8 шагов, quick start, разделы для новичков и профессионалов.
+- `install.bat` / `install.sh` — установка в одну команду (копирование `template/` + запуск `start.py --auto`).
+- `tests/` — 13 unittest-тестов для `scanner`, `validator`, `generate_rules_index`.
+- `SECURITY.md`, `CONTRIBUTING.md` — политика безопасности и руководство для контрибьюторов.
+- `assets/` — `logo.svg`, `demo.tape` (скрипт VHS для GIF-демо), инструкция.
+- `VERSION` 2.1.0 -> 2.2.0.
+
 ## 2.1.0 — 2026-08-02
 
 ### Изменения
